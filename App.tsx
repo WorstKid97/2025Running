@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { generateSceneryPrompts, generateMonthImage } from './services/geminiService';
+import { exportVideo } from './services/videoExporter';
 import { FrameData, AppStatus, RunningPlanParams } from './types';
 import { VideoPlayer } from './components/VideoPlayer';
 import { Timeline } from './components/Timeline';
-import { Play, Pause, RotateCcw, Sparkles, AlertCircle, Calendar } from 'lucide-react';
+import { Play, Pause, RotateCcw, Sparkles, AlertCircle, Calendar, Download, Loader2 } from 'lucide-react';
 
 // Hardcoded values from user request
 const TARGET_DISTANCE = 1800;
@@ -37,6 +38,10 @@ export default function App() {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  
+  // Export State
+  const [isExporting, setIsExporting] = useState(false);
+  const [exportProgress, setExportProgress] = useState(0);
 
   // Auto-play logic
   useEffect(() => {
@@ -153,6 +158,35 @@ export default function App() {
     }
   };
 
+  const handleExportVideo = async () => {
+    if (isExporting) return;
+    setIsExporting(true);
+    setExportProgress(0);
+    setIsPlaying(false); // Stop playback if active
+
+    try {
+        const blob = await exportVideo(frames, (progress) => {
+            setExportProgress(progress);
+        });
+
+        // Download
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `2025_Running_Journey_${Date.now()}.mp4`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+    } catch (e) {
+        console.error("Export failed", e);
+        setError("视频导出失败，请重试");
+    } finally {
+        setIsExporting(false);
+        setExportProgress(0);
+    }
+  };
+
   const handlePlay = () => {
     if (status === AppStatus.IDLE) return;
     setIsPlaying(!isPlaying);
@@ -195,10 +229,23 @@ export default function App() {
                 </button>
             ) : (
                 <div className="flex items-center gap-2">
-                     <button 
+                    {/* Export Button */}
+                    {status === AppStatus.READY && !isExporting && (
+                         <button 
+                            onClick={handleExportVideo}
+                            className="flex items-center gap-2 bg-slate-800 hover:bg-slate-700 text-slate-200 px-4 py-2 rounded-full font-bold transition-all border border-slate-700"
+                            title="下载 MP4 视频"
+                        >
+                            <Download size={18} />
+                            <span className="hidden md:inline">下载视频</span>
+                        </button>
+                    )}
+
+                    <button 
                         onClick={handlePlay}
+                        disabled={isExporting}
                         className={`
-                            flex items-center gap-2 px-6 py-2 rounded-full font-bold transition-all
+                            flex items-center gap-2 px-6 py-2 rounded-full font-bold transition-all disabled:opacity-50 disabled:cursor-not-allowed
                             ${isPlaying ? 'bg-amber-500 hover:bg-amber-400 text-black' : 'bg-emerald-600 hover:bg-emerald-500 text-white'}
                         `}
                     >
@@ -207,7 +254,8 @@ export default function App() {
                     
                     <button 
                         onClick={handleReset}
-                        className="p-2 text-slate-400 hover:text-white transition-colors"
+                        disabled={isExporting}
+                        className="p-2 text-slate-400 hover:text-white transition-colors disabled:opacity-50"
                         title="重置"
                     >
                         <RotateCcw size={18} />
@@ -218,7 +266,7 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 w-full max-w-5xl px-4 py-8 flex flex-col gap-8">
+      <main className="flex-1 w-full max-w-5xl px-4 py-8 flex flex-col gap-8 relative">
         
         {error && (
             <div className="bg-red-500/10 border border-red-500/20 text-red-200 p-4 rounded-lg flex items-center gap-3">
@@ -228,7 +276,7 @@ export default function App() {
         )}
 
         {/* Video Player / Stage */}
-        <section className="w-full">
+        <section className="w-full relative">
             <VideoPlayer 
                 data={frames}
                 currentFrameIndex={currentIndex}
@@ -236,6 +284,20 @@ export default function App() {
                 isPlaying={isPlaying}
                 onPlaybackEnd={() => setIsPlaying(false)}
             />
+            
+            {/* Export Overlay */}
+            {isExporting && (
+                <div className="absolute inset-0 z-[60] bg-black/80 backdrop-blur-md rounded-xl flex flex-col items-center justify-center">
+                    <div className="relative">
+                        <Loader2 className="w-16 h-16 text-emerald-500 animate-spin" />
+                        <span className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-xs font-bold text-white">
+                            {Math.round(exportProgress)}%
+                        </span>
+                    </div>
+                    <h3 className="text-white text-xl font-bold mt-4">正在导出视频...</h3>
+                    <p className="text-slate-400 text-sm mt-2">全程录制中，请勿关闭页面 (约需1分钟)</p>
+                </div>
+            )}
         </section>
 
         {/* Timeline / Frame Editor */}
@@ -250,8 +312,10 @@ export default function App() {
                 data={frames}
                 currentIndex={currentIndex}
                 onSelect={(idx) => {
-                    setCurrentIndex(idx);
-                    setIsPlaying(false);
+                    if (!isExporting) {
+                        setCurrentIndex(idx);
+                        setIsPlaying(false);
+                    }
                 }}
                 onRegenerateImage={regenerateSingleImage}
             />
